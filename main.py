@@ -1,24 +1,25 @@
 #!/usr/bin/env python3
-"""news-image-20261127 entry: copy the rendered front page to /output/entry.png.
+"""news-image-20261127 entry: place the rendered front page at /output/entry.png.
 
-The image is drawn by render_news.py (run before submission); this program
-only copies those exact bytes so both graded runs produce the same file.
+render_news.py draws entry.png before submission; this entrypoint only
+copies those exact bytes, so the two graded runs produce the same file.
 Standard library only; no network.
 """
-import os
-import shutil
-import sys
+from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.environ.get("MAKEFUN_OUTPUT_DIR") or os.environ.get("OUTPUT_DIR") or "/output"
+HERE = Path(__file__).resolve().parent
 
 
-def main():
-    src = os.path.join(HERE, "entry.png")
-    os.makedirs(OUT, exist_ok=True)
-    shutil.copyfile(src, os.path.join(OUT, "entry.png"))
-    print("wrote entry.png", os.path.getsize(src), "bytes")
+def run():
+    import os
+    import shutil
+    target = Path(os.environ.get("MAKEFUN_OUTPUT_DIR")
+                  or os.environ.get("OUTPUT_DIR") or "/output")
+    target.mkdir(parents=True, exist_ok=True)
+    src = HERE / "entry.png"
+    shutil.copyfile(src, target / "entry.png")
+    print("wrote entry.png", src.stat().st_size, "bytes")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    run()

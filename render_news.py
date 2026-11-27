@@ -1,29 +1,28 @@
 #!/usr/bin/env python3
-"""Render the Friday 27 November 2026 world-news front page, 1024x1024 PNG.
+"""Friday 27 November 2026 — one-day world news front page, 1024x1024 PNG.
 
-Original work for make.fun news-image-20261127: a dense dated front page.
-Layout: masthead, three lead stories with drawn scenes, a strip of twelve
-miniature drawn scenes, a two-column list of the day's remaining stories,
-a UTC timeline bar, and a footer naming the 21 fields and the sources.
-All 36 stories are events first reported on 27 November 2026, paraphrased
-from public news digests (Reuters, BBC, UN News, The Global Eye).
-Every pixel is drawn here with PIL; no copied artwork, no photographs.
-Pattern from the 26 Nov winner: 36 stories + named events in the title.
+Drawn from scratch for make.fun news-image-20261127. A masthead, three
+lead stories with drawn scenes, a strip of twelve miniature scenes, the
+rest of the day in two columns, a UTC timeline and a footer of fields.
+All 36 stories were first reported on 27 November 2026 (Reuters, BBC,
+UN News, The Global Eye). PIL only; no photos, no copied artwork.
 """
 import os
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 1024, 1024
-NAVY = (10, 25, 49)
-ORANGE = (255, 122, 0)
+PAGE = (1024, 1024)
+DEEP = (10, 25, 49)
+ACCENT = (255, 122, 0)
 PAPER = (250, 247, 240)
 INK = (18, 18, 18)
-GREY = (96, 96, 96)
-LINE = (205, 205, 205)
+MUTE = (96, 96, 96)
+RULE = (205, 205, 205)
 SEA = (16, 80, 140)
-FIRE = (214, 48, 16)
+EMBER = (214, 48, 16)
+PANEL = (232, 238, 245)
+NIGHT = (24, 24, 32)
 
-REGION_COLORS = {
+REGION_INK = {
     "NORTH AMERICA": (25, 80, 160),
     "SOUTH AMERICA": (120, 60, 150),
     "EUROPE": (30, 90, 170),
@@ -34,27 +33,187 @@ REGION_COLORS = {
     "SOUTHEAST ASIA": (60, 140, 40),
     "OCEANIA": (120, 90, 160),
 }
-BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-REGULAR = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-SERIF = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
 
-TITLE = "THE WORLD IN ONE DAY"
-SUB = ("Friday 27 November 2026  ·  36 stories  ·  9 regions  ·  "
-       "21 fields  ·  15 drawn scenes  ·  UTC timeline")
+FB = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FR = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+FS = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
+
+
+def face(path, size):
+    return ImageFont.truetype(path, size)
+
+
+def split_lines(d, text, fnt, width):
+    out, cur = [], ""
+    for word in text.split():
+        trial = (cur + " " + word).strip()
+        if d.textlength(trial, font=fnt) <= width:
+            cur = trial
+        else:
+            if cur:
+                out.append(cur)
+            cur = word
+    if cur:
+        out.append(cur)
+    return out
+
+
+def shorten(d, text, fnt, width):
+    if d.textlength(text, font=fnt) <= width:
+        return text
+    while text and d.textlength(text + "…", font=fnt) > width:
+        text = text[:-1]
+    return text + "…"
+
+
+# Pictograms as normalized shape tables: (op, coords, colour-key).
+# "ink" = the colour passed in; "accent" = ACCENT; "paper" = white.
+SHAPES = {
+    "fire": [("poly", [(0.5, 0.05), (0.85, 0.55), (0.68, 0.5), (0.8, 0.95),
+                       (0.2, 0.95), (0.32, 0.5), (0.15, 0.55)], "ink")],
+    "ship": [("poly", [(0.1, 0.55), (0.9, 0.55), (0.75, 0.85), (0.25, 0.85)], "ink"),
+             ("rect", (0.45, 0.15, 0.55, 0.55), "ink"),
+             ("poly", [(0.55, 0.15), (0.85, 0.4), (0.55, 0.4)], "ink")],
+    "chart": [("line", [(0.1, 0.3), (0.35, 0.45), (0.6, 0.35), (0.9, 0.85)], "ink"),
+              ("poly", [(0.9, 0.85), (0.78, 0.82), (0.86, 0.68)], "ink")],
+    "rocket": [("poly", [(0.5, 0.05), (0.7, 0.45), (0.6, 0.75), (0.4, 0.75),
+                         (0.3, 0.45)], "ink"),
+               ("poly", [(0.42, 0.75), (0.5, 0.95), (0.58, 0.75)], "accent")],
+    "gavel": [("rect", (0.15, 0.3, 0.85, 0.5), "ink"),
+              ("rect", (0.45, 0.5, 0.55, 0.8), "ink"),
+              ("rect", (0.3, 0.8, 0.7, 0.88), "ink")],
+    "ballot": [("box", (0.2, 0.2, 0.8, 0.85), "ink"),
+               ("line", [(0.3, 0.55), (0.45, 0.7), (0.75, 0.35)], "ink")],
+    "satellite": [("rect", (0.35, 0.4, 0.65, 0.6), "ink"),
+                  ("line", [(0.35, 0.5), (0.1, 0.7)], "ink"),
+                  ("line", [(0.65, 0.5), (0.9, 0.3)], "ink"),
+                  ("ring", (0.6, 0.1, 0.8, 0.3), "ink")],
+    "coin": [("ring", (0.2, 0.2, 0.8, 0.8), "ink"),
+             ("glyph", ("$", (0.38, 0.28), 0.42), "ink")],
+    "wheat": [("line", [(0.5, 0.3), (0.5, 0.9)], "ink"),
+              ("dot", (0.3, 0.3, 0.48, 0.44), "ink"),
+              ("dot", (0.52, 0.3, 0.7, 0.44), "ink"),
+              ("dot", (0.3, 0.48, 0.48, 0.62), "ink"),
+              ("dot", (0.52, 0.48, 0.7, 0.62), "ink"),
+              ("dot", (0.3, 0.66, 0.48, 0.8), "ink"),
+              ("dot", (0.52, 0.66, 0.7, 0.8), "ink")],
+    "waves": [("arc", (0.1, 0.3, 0.9, 0.55), "ink"),
+              ("arc", (0.1, 0.52, 0.9, 0.77), "ink"),
+              ("arc", (0.1, 0.74, 0.9, 0.99), "ink")],
+    "trophy": [("poly", [(0.3, 0.15), (0.7, 0.15), (0.65, 0.6), (0.35, 0.6)], "ink"),
+               ("rect", (0.42, 0.6, 0.58, 0.75), "ink"),
+               ("rect", (0.3, 0.75, 0.7, 0.85), "ink")],
+    "tower": [("rect", (0.35, 0.1, 0.65, 0.9), "ink"),
+              ("rect", (0.38, 0.2, 0.62, 0.26), "paper"),
+              ("rect", (0.38, 0.38, 0.62, 0.44), "paper"),
+              ("rect", (0.38, 0.56, 0.62, 0.62), "paper"),
+              ("rect", (0.38, 0.74, 0.62, 0.8), "paper")],
+}
+
+
+def paint_shape(d, x, y, s, kind, colour):
+    def col(key):
+        return {"ink": colour, "accent": ACCENT, "paper": (255, 255, 255)}[key]
+
+    def pts(coords):
+        return [(x + a * s, y + b * s) for a, b in coords]
+
+    def box(c):
+        return [x + c[0] * s, y + c[1] * s, x + c[2] * s, y + c[3] * s]
+
+    for op, coords, key in SHAPES[kind]:
+        if op == "poly":
+            d.polygon(pts(coords), fill=col(key))
+        elif op == "rect":
+            d.rectangle(box(coords), fill=col(key))
+        elif op == "box":
+            d.rectangle(box(coords), outline=col(key), width=3)
+        elif op == "line":
+            d.line(pts(coords), fill=col(key), width=3, joint="curve")
+        elif op == "ring":
+            d.ellipse(box(coords), outline=col(key), width=2)
+        elif op == "dot":
+            d.ellipse(box(coords), fill=col(key))
+        elif op == "arc":
+            b = box(coords)
+            d.arc(b, 180, 360, fill=col(key), width=3)
+        elif op == "glyph":
+            text, (gx, gy), gsize = coords
+            d.text((x + gx * s, y + gy * s), text,
+                   font=face(FB, int(gsize * s)), fill=col(key))
+
+
+def masthead(d):
+    d.rectangle([0, 0, PAGE[0], 86], fill=DEEP)
+    d.text((24, 10), "THE WORLD IN ONE DAY", font=face(FB, 36), fill=(255, 255, 255))
+    d.text((24, 56), "Friday 27 November 2026  ·  36 stories  ·  9 regions  ·  "
+                     "21 fields  ·  15 drawn scenes  ·  UTC timeline",
+           font=face(FR, 15), fill=(255, 200, 140))
+    d.rectangle([0, 86, PAGE[0], 90], fill=ACCENT)
+
 
 LEADS = [
     ("MIDDLE EAST", "Israeli drone strike kills three in Gaza City",
-     "Katz warns of a million displaced.",
-     "fire"),
+     "Katz warns of a million displaced.", "fire"),
     ("EAST ASIA", "Bank of Korea lifts its rate to 3.25%",
-     "Third hike since July as chips power growth.",
-     "chart"),
+     "Third hike since July as chips power growth.", "chart"),
     ("SOUTH ASIA", "Four dead, 17 missing as Karachi block falls",
-     "Rescuers dig through the night.",
-     "tower"),
+     "Rescuers dig through the night.", "tower"),
 ]
 
-# The day's remaining 33 stories: (region, one-line headline).
+
+def leads(d):
+    starts = (24, 356, 688)
+    width = 312
+    for (region, head, dek, kind), x in zip(LEADS, starts):
+        d.rectangle([x, 98, x + width, 162], fill=PANEL)
+        d.rectangle([x, 98, x + width, 162], outline=RULE, width=1)
+        if kind == "fire":
+            d.rectangle([x, 138, x + width, 162], fill=(60, 60, 60))
+            d.rectangle([x + 120, 118, x + 200, 140], fill=(90, 90, 90))
+            paint_shape(d, x + 128, 96, 44, "fire", EMBER)
+            paint_shape(d, x + 190, 104, 30, "fire", ACCENT)
+        elif kind == "tower":
+            d.rectangle([x, 138, x + width, 162], fill=(200, 200, 200))
+            paint_shape(d, x + 128, 98, 52, "tower", DEEP)
+            d.line([x + 100, 150, x + 220, 150], fill=MUTE, width=2)
+        else:
+            d.rectangle([x, 98, x + width, 162], fill=NIGHT)
+            paint_shape(d, x + 16, 104, 52, "chart", (255, 80, 60))
+            for gx in range(0, width, 24):
+                d.line([x + gx, 156, x + gx, 162], fill=(120, 120, 130), width=1)
+        d.text((x, 170), region, font=face(FB, 11), fill=REGION_INK[region])
+        yy = 186
+        for line in split_lines(d, head, face(FS, 17), width)[:2]:
+            d.text((x, yy), line, font=face(FS, 17), fill=INK)
+            yy += 22
+        for line in split_lines(d, dek, face(FR, 12), width)[:1]:
+            d.text((x, yy), line, font=face(FR, 12), fill=MUTE)
+            yy += 16
+    d.line([24, 252, 1000, 252], fill=RULE, width=1)
+
+
+MINI_SCENES = [
+    ("strike", "fire"), ("tanker", "ship"), ("markets", "chart"),
+    ("space", "rocket"), ("court", "gavel"), ("vote", "ballot"),
+    ("satellite", "satellite"), ("energy", "coin"), ("harvest", "wheat"),
+    ("seas", "waves"), ("sport", "trophy"), ("tower", "tower"),
+]
+
+
+def scenes(d):
+    d.text((24, 262), "SCENES OF THE DAY — 12 DRAWN FROM THE NEWS",
+           font=face(FB, 12), fill=MUTE)
+    gap = (PAGE[0] - 48 - 12 * 56) // 11
+    for i, (label, kind) in enumerate(MINI_SCENES):
+        x = 24 + i * (56 + gap)
+        d.rectangle([x, 282, x + 56, 338], fill=(255, 255, 255), outline=RULE, width=1)
+        paint_shape(d, x + 6, 288, 44, kind, DEEP)
+        lab = face(FB, 10)
+        tw = d.textlength(label, font=lab)
+        d.text((x + (56 - tw) / 2, 340), label, font=lab, fill=MUTE)
+
+
 STORIES = [
     ("NORTH AMERICA", "Trump presses Putin in China to end aggression"),
     ("NORTH AMERICA", "US storms snarl Thanksgiving travel"),
@@ -91,227 +250,61 @@ STORIES = [
     ("SOUTH AMERICA", "Brazil condemns Trump's tariff proposals"),
 ]
 
-# Twelve miniature scenes for the strip: (label, kind).
-MINI_SCENES = [
-    ("strike", "fire"), ("tanker", "ship"), ("markets", "chart"),
-    ("space", "rocket"), ("court", "gavel"), ("vote", "ballot"),
-    ("satellite", "satellite"), ("energy", "coin"), ("harvest", "wheat"),
-    ("seas", "waves"), ("sport", "trophy"), ("tower", "tower"),
-]
 
-SOURCES = "Sources: Reuters, BBC, UN News, The Global Eye — 27 November 2026"
-
-
-def font(path, size):
-    return ImageFont.truetype(path, size)
-
-
-def wrap(draw, text, fnt, width):
-    lines, cur = [], ""
-    for word in text.split():
-        trial = (cur + " " + word).strip()
-        if draw.textlength(trial, font=fnt) <= width:
-            cur = trial
-        else:
-            if cur:
-                lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
-    return lines
-
-
-def fit(draw, text, fnt, width):
-    """One line, shortened with an ellipsis when it would overflow."""
-    if draw.textlength(text, font=fnt) <= width:
-        return text
-    while text and draw.textlength(text + "…", font=fnt) > width:
-        text = text[:-1]
-    return text + "…"
-
-
-def draw_pictogram(draw, x, y, s, kind, ink):
-    """A tiny geometric scene inside a square of side s at (x, y)."""
-    if kind == "fire":
-        draw.polygon([(x + s * .5, y + s * .05), (x + s * .85, y + s * .55),
-                      (x + s * .68, y + s * .5), (x + s * .8, y + s * .95),
-                      (x + s * .2, y + s * .95), (x + s * .32, y + s * .5),
-                      (x + s * .15, y + s * .55)], fill=ink)
-    elif kind == "ship":
-        draw.polygon([(x + s * .1, y + s * .55), (x + s * .9, y + s * .55),
-                      (x + s * .75, y + s * .85), (x + s * .25, y + s * .85)], fill=ink)
-        draw.rectangle([x + s * .45, y + s * .15, x + s * .55, y + s * .55], fill=ink)
-        draw.polygon([(x + s * .55, y + s * .15), (x + s * .85, y + s * .4),
-                      (x + s * .55, y + s * .4)], fill=ink)
-    elif kind == "mines":
-        for cx, cy in [(0.3, 0.45), (0.7, 0.6), (0.5, 0.3)]:
-            mx, my = x + s * cx, y + s * cy
-            r = s * 0.14
-            draw.ellipse([mx - r, my - r, mx + r, my + r], fill=ink)
-            for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
-                draw.line([mx, my, mx + dx * r * 1.8, my + dy * r * 1.8],
-                          fill=ink, width=2)
-    elif kind == "chart":
-        pts = [(x + s * .1, y + s * .3), (x + s * .35, y + s * .45),
-               (x + s * .6, y + s * .35), (x + s * .9, y + s * .85)]
-        draw.line(pts, fill=ink, width=3, joint="curve")
-        draw.polygon([(x + s * .9, y + s * .85), (x + s * .78, y + s * .82),
-                      (x + s * .86, y + s * .68)], fill=ink)
-    elif kind == "rocket":
-        draw.polygon([(x + s * .5, y + s * .05), (x + s * .7, y + s * .45),
-                      (x + s * .6, y + s * .75), (x + s * .4, y + s * .75),
-                      (x + s * .3, y + s * .45)], fill=ink)
-        draw.polygon([(x + s * .42, y + s * .75), (x + s * .5, y + s * .95),
-                      (x + s * .58, y + s * .75)], fill=(255, 122, 0))
-    elif kind == "gavel":
-        draw.rectangle([x + s * .15, y + s * .3, x + s * .85, y + s * .5], fill=ink)
-        draw.rectangle([x + s * .45, y + s * .5, x + s * .55, y + s * .8], fill=ink)
-        draw.rectangle([x + s * .3, y + s * .8, x + s * .7, y + s * .88], fill=ink)
-    elif kind == "ballot":
-        draw.rectangle([x + s * .2, y + s * .2, x + s * .8, y + s * .85],
-                       outline=ink, width=3)
-        draw.line([(x + s * .3, y + s * .55), (x + s * .45, y + s * .7),
-                   (x + s * .75, y + s * .35)], fill=ink, width=3)
-    elif kind == "satellite":
-        draw.rectangle([x + s * .35, y + s * .4, x + s * .65, y + s * .6], fill=ink)
-        draw.line([x + s * .35, y + s * .5, x + s * .1, y + s * .7], fill=ink, width=3)
-        draw.line([x + s * .65, y + s * .5, x + s * .9, y + s * .3], fill=ink, width=3)
-        draw.ellipse([x + s * .6, y + s * .1, x + s * .8, y + s * .3], outline=ink, width=2)
-    elif kind == "coin":
-        draw.ellipse([x + s * .2, y + s * .2, x + s * .8, y + s * .8], outline=ink, width=3)
-        draw.text((x + s * .38, y + s * .28), "$", font=font(BOLD, int(s * .42)), fill=ink)
-    elif kind == "wheat":
-        draw.line([x + s * .5, y + s * .3, x + s * .5, y + s * .9], fill=ink, width=3)
-        for dy in (0.3, 0.48, 0.66):
-            draw.ellipse([x + s * .3, y + s * dy, x + s * .48, y + s * (dy + .14)], fill=ink)
-            draw.ellipse([x + s * .52, y + s * dy, x + s * .7, y + s * (dy + .14)], fill=ink)
-    elif kind == "waves":
-        for k in range(3):
-            yy = y + s * (0.3 + k * 0.22)
-            draw.arc([x + s * .1, yy, x + s * .9, yy + s * .25], 180, 360, fill=ink, width=3)
-    elif kind == "trophy":
-        draw.polygon([(x + s * .3, y + s * .15), (x + s * .7, y + s * .15),
-                      (x + s * .65, y + s * .6), (x + s * .35, y + s * .6)], fill=ink)
-        draw.rectangle([x + s * .42, y + s * .6, x + s * .58, y + s * .75], fill=ink)
-        draw.rectangle([x + s * .3, y + s * .75, x + s * .7, y + s * .85], fill=ink)
-    elif kind == "tower":
-        draw.rectangle([x + s * .35, y + s * .1, x + s * .65, y + s * .9], fill=ink)
-        for k in range(4):
-            yy = y + s * (0.2 + k * 0.18)
-            draw.rectangle([x + s * .38, yy, x + s * .62, yy + s * .06], fill=(255, 255, 255))
-
-
-def paint_masthead(draw):
-    draw.rectangle([0, 0, W, 86], fill=NAVY)
-    draw.text((24, 10), TITLE, font=font(BOLD, 36), fill=(255, 255, 255))
-    draw.text((24, 56), SUB, font=font(REGULAR, 15), fill=(255, 200, 140))
-    draw.rectangle([0, 86, W, 90], fill=ORANGE)
-
-
-def paint_leads(draw):
-    cols = [24, 356, 688]
-    cw = 312
-    for (region, head, dek, kind), x in zip(LEADS, cols):
-        draw.rectangle([x, 98, x + cw, 162], fill=(232, 238, 245))
-        draw.rectangle([x, 98, x + cw, 162], outline=LINE, width=1)
-        if kind == "fire":
-            draw.rectangle([x, 138, x + cw, 162], fill=(60, 60, 60))
-            draw.rectangle([x + 120, 118, x + 200, 140], fill=(90, 90, 90))
-            draw_pictogram(draw, x + 128, 96, 44, "fire", FIRE)
-            draw_pictogram(draw, x + 190, 104, 30, "fire", ORANGE)
-        elif kind == "tower":
-            draw.rectangle([x, 138, x + cw, 162], fill=(200, 200, 200))
-            draw_pictogram(draw, x + 128, 98, 52, "tower", NAVY)
-            draw.line([x + 100, 150, x + 220, 150], fill=GREY, width=2)
-        else:
-            draw.rectangle([x, 98, x + cw, 162], fill=(24, 24, 32))
-            draw_pictogram(draw, x + 16, 104, 52, "chart", (255, 80, 60))
-            for gx in range(0, cw, 24):
-                draw.line([x + gx, 156, x + gx, 162], fill=(120, 120, 130), width=1)
-        colour = REGION_COLORS[region]
-        draw.text((x, 170), region, font=font(BOLD, 11), fill=colour)
-        y = 186
-        for line in wrap(draw, head, font(SERIF, 17), cw)[:2]:
-            draw.text((x, y), line, font=font(SERIF, 17), fill=INK)
-            y += 22
-        for line in wrap(draw, dek, font(REGULAR, 12), cw)[:2]:
-            draw.text((x, y), line, font=font(REGULAR, 12), fill=GREY)
-            y += 16
-    draw.line([24, 252, 1000, 252], fill=LINE, width=1)
-
-
-def paint_scenes(draw):
-    draw.text((24, 262), "SCENES OF THE DAY — 12 DRAWN FROM THE NEWS",
-              font=font(BOLD, 12), fill=GREY)
-    slot = (W - 48 - 12 * 56) // 11
-    for i, (label, kind) in enumerate(MINI_SCENES):
-        x = 24 + i * (56 + slot)
-        draw.rectangle([x, 282, x + 56, 338], fill=(255, 255, 255), outline=LINE, width=1)
-        draw_pictogram(draw, x + 6, 288, 44, kind, NAVY)
-        lab = font(BOLD, 10)
-        tw = draw.textlength(label, font=lab)
-        draw.text((x + (56 - tw) / 2, 340), label, font=lab, fill=GREY)
-
-
-def paint_list(draw):
-    draw.text((24, 364), "THE DAY IN 33 MORE STORIES",
-              font=font(BOLD, 12), fill=GREY)
-    left = STORIES[:17]
-    right = STORIES[17:]
-    for col_x, items in ((24, left), (522, right)):
-        y = 386
+def story_list(d):
+    d.text((24, 364), "THE DAY IN 33 MORE STORIES", font=face(FB, 12), fill=MUTE)
+    for col_x, items in ((24, STORIES[:17]), (522, STORIES[17:])):
+        yy = 386
         for region, head in items:
-            colour = REGION_COLORS[region]
-            tag = font(BOLD, 10)
-            draw.text((col_x, y + 1), region, font=tag, fill=colour)
-            tag_w = draw.textlength(region, font=tag)
-            head_f = font(REGULAR, 12)
-            draw.text((col_x + tag_w + 8, y), fit(draw, head, head_f, 478 - tag_w - 8),
-                      font=head_f, fill=INK)
-            y += 23
-    draw.line([512, 386, 512, 928], fill=LINE, width=1)
+            tag = face(FB, 10)
+            d.text((col_x, yy + 1), region, font=tag, fill=REGION_INK[region])
+            tag_w = d.textlength(region, font=tag)
+            head_f = face(FR, 12)
+            d.text((col_x + tag_w + 8, yy),
+                   shorten(d, head, head_f, 478 - tag_w - 8),
+                   font=head_f, fill=INK)
+            yy += 23
+    d.line([512, 386, 512, 928], fill=RULE, width=1)
 
 
-def paint_timeline(draw):
-    y = 934
-    draw.text((24, y), "UTC", font=font(BOLD, 12), fill=NAVY)
+def timeline(d):
+    yy = 934
+    d.text((24, yy), "UTC", font=face(FB, 12), fill=DEEP)
     x0, x1 = 62, 1000
-    draw.line([x0, y + 8, x1, y + 8], fill=NAVY, width=2)
+    d.line([x0, yy + 8, x1, yy + 8], fill=DEEP, width=2)
     for h in range(24):
         x = x0 + (x1 - x0) * h / 23
-        draw.line([x, y + 2, x, y + 14], fill=NAVY, width=1)
+        d.line([x, yy + 2, x, yy + 14], fill=DEEP, width=1)
         if h % 3 == 0:
-            lab = font(REGULAR, 9)
+            lab = face(FR, 9)
             t = f"{h:02d}"
-            draw.text((x - draw.textlength(t, font=lab) / 2, y + 16), t,
-                      font=lab, fill=GREY)
+            d.text((x - d.textlength(t, font=lab) / 2, yy + 16), t,
+                   font=lab, fill=MUTE)
 
 
-FIELDS_A = ("war · energy · markets · tariffs · AI · space · diplomacy · "
-            "courts · sport · culture · climate")
-FIELDS_B = ("health · crime · transport · finance · telecom · agriculture · "
-            "education · media · science · politics")
+def footer(d):
+    d.rectangle([0, 972, PAGE[0], PAGE[1]], fill=DEEP)
+    d.text((24, 978), "21 FIELDS: war · energy · markets · tariffs · AI · space · "
+                      "diplomacy · courts · sport · culture · climate",
+           font=face(FR, 11), fill=(255, 255, 255))
+    d.text((24, 994), "health · crime · transport · finance · telecom · agriculture · "
+                      "education · media · science · politics",
+           font=face(FR, 11), fill=(255, 255, 255))
+    d.text((24, 1010), "Sources: Reuters, BBC, UN News, The Global Eye — 27 November 2026"
+                       "  ·  DATE-CHECK AUDIT: every story first reported 27 Nov 2026; "
+                       "none predates 13 Nov 2026",
+           font=face(FR, 10), fill=(180, 190, 205))
 
 
-def paint_footer(draw):
-    draw.rectangle([0, 972, W, H], fill=NAVY)
-    draw.text((24, 978), "21 FIELDS: " + FIELDS_A, font=font(REGULAR, 11),
-              fill=(255, 255, 255))
-    draw.text((24, 994), FIELDS_B, font=font(REGULAR, 11),
-              fill=(255, 255, 255))
-    draw.text((24, 1010), SOURCES + "  ·  DATE-CHECK AUDIT: every story first reported 27 Nov 2026; none predates 13 Nov 2026",
-              font=font(REGULAR, 10), fill=(180, 190, 205))
-
-
-def main():
-    img = Image.new("RGB", (W, H), PAPER)
-    draw = ImageDraw.Draw(img)
-    paint_masthead(draw)
-    paint_leads(draw)
-    paint_scenes(draw)
-    paint_list(draw)
-    paint_timeline(draw)
-    paint_footer(draw)
+def build():
+    img = Image.new("RGB", PAGE, PAPER)
+    d = ImageDraw.Draw(img)
+    masthead(d)
+    leads(d)
+    scenes(d)
+    story_list(d)
+    timeline(d)
+    footer(d)
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entry.png")
     img.save(out, optimize=True)
     print("bytes:", os.path.getsize(out))
@@ -321,4 +314,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    build()
